@@ -31,11 +31,12 @@ export class Audit {
     if (this.file) mkdirSync(dirname(this.file), { recursive: true });
   }
 
-  log({ tool, args = {}, ok = true, ms = 0, summary = '' }) {
+  log({ tool, args = {}, ok = true, ms = 0, summary = '', caller = undefined }) {
     if (!this.file) return null;
     const entry = {
       ts: new Date().toISOString(),
       tool,
+      ...(caller ? { caller: String(caller).slice(0, 120) } : {}),
       args: maskSensitive(args),
       ok,
       ms,

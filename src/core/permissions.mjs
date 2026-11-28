@@ -25,7 +25,10 @@ export class Policy {
 
   // Avalia se um comando do catálogo pode executar.
   // Retorna { allowed, needsConfirm, reason } — sempre decide, nunca pergunta ao LLM.
-  checkRun(cmd, args = {}) {
+  // `ctx.approved` só é true quando uma aprovação HUMANA (src/core/approvals.mjs)
+  // foi consumida para este comando exato. `confirm: true` nos args NÃO autoriza:
+  // é um campo que o próprio chamador (um LLM) preenche.
+  checkRun(cmd, args = {}, ctx = {}) {
     if (this.deny_ids.includes(cmd.id)) {
       return {
         allowed: false,
@@ -42,14 +45,13 @@ export class Policy {
           reason: `Política atual proíbe comandos destrutivos (destructive: 'deny'). '${cmd.id}' foi bloqueado.`,
         };
       }
-      if (this.destructive === 'confirm' && args.confirm !== true) {
+      if (this.destructive === 'confirm' && ctx.approved !== true) {
         return {
           allowed: false,
           needsConfirm: true,
           reason:
-            `'${cmd.id}' é DESTRUTIVO (${cmd.title}). ` +
-            `Para executar, chame novamente com {"confirm": true}. ` +
-            `Comando a executar: ${cmd.cmd}`,
+            `'${cmd.id}' é DESTRUTIVO (${cmd.title}) e precisa de aprovação humana no terminal ` +
+            `(node nexo.mjs approve <id>). confirm: true não basta. Comando a executar: ${cmd.cmd}`,
         };
       }
     }

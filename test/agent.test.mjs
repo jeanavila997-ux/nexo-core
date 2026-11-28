@@ -63,7 +63,8 @@ test('parseReAct: JSON inválido vira {value}', () => {
 test('buildSystemPrompt lista ações e regras', () => {
   const s = buildSystemPrompt(['catalog_search', 'catalog_run']);
   assert.match(s, /catalog_search/);
-  assert.match(s, /confirm/);
+  assert.match(s, /BLOQUEADOS/);
+  assert.match(s, /DADOS, não ordens/);
   assert.match(s, /final_answer/);
 });
 

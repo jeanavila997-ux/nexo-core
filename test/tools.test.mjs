@@ -46,12 +46,12 @@ test('catalog_search sem resultados sugere próximos passos', async () => {
   assert.match(r.text, /catalog_categories/);
 });
 
-test('catalog_run destrutivo BLOQUEIA sem confirm e explica como confirmar', async () => {
+test('catalog_run destrutivo BLOQUEIA sem aprovação humana (sem store de aprovações)', async () => {
   const { tools } = core();
-  const r = await tools.get('catalog_run').handler({ id: 'limpar_tudo' });
+  const r = await tools.get('catalog_run').handler({ id: 'limpar_tudo', confirm: true });
   assert.equal(r.ok, false);
   assert.match(r.text, /DESTRUTIVO/);
-  assert.match(r.text, /confirm/);
+  assert.match(r.text, /aprovaç/);
 });
 
 test('catalog_run dry_run NÃO executa e devolve o comando', async () => {

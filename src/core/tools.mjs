@@ -3,10 +3,11 @@
 // (2) ações do loop ReAct do agente. Uma única fonte de verdade.
 import { runPowerShell } from './executor.mjs';
 import { resolveCommand } from './catalog.mjs';
+import { sha256 } from './audit.mjs';
 
 // Cada tool: name → { description, inputSchema, handler(args) → { ok, text } }
 // Regra do harness: mensagens de erro dizem o que fazer a seguir.
-export function buildTools({ catalog, policy, memory, skills, audit, agentRunner = null }) {
+export function buildTools({ catalog, policy, memory, skills, audit, agentRunner = null, approvals = null, caller = 'local' }) {
   const tools = new Map();
 
   const clip = (s, n = 6000) =>
@@ -82,14 +83,17 @@ export function buildTools({ catalog, policy, memory, skills, audit, agentRunner
 
   tools.set('catalog_run', {
     description:
-      'Executa um comando do catálogo pelo id. Comandos destrutivos exigem {"confirm": true}. ' +
+      'Executa um comando do catálogo pelo id. Comandos destrutivos precisam de APROVAÇÃO HUMANA: ' +
+      'a primeira chamada devolve um approval_id; um humano aprova no terminal com ' +
+      '`node nexo.mjs approve <approval_id>`; depois chame de novo com {"approval_id": "..."}. ' +
       'Use {"dry_run": true} para pré-visualizar o que será executado sem rodar. ' +
       'Comandos com parâmetros exigem {"params": {...}} (veja catalog_get).',
     inputSchema: {
       type: 'object',
       properties: {
         id: { type: 'string', description: 'id do comando (descubra com catalog_search)' },
-        confirm: { type: 'boolean', description: 'true para autorizar comando destrutivo' },
+        confirm: { type: 'boolean', description: 'OBSOLETO: não autoriza mais nada sozinho (use approval_id)' },
+        approval_id: { type: 'string', description: 'id da aprovação humana (gerado na primeira chamada de um destrutivo)' },
         dry_run: { type: 'boolean', description: 'true para pré-visualizar sem executar' },
         params: {
           type: 'object',
@@ -108,7 +112,7 @@ export function buildTools({ catalog, policy, memory, skills, audit, agentRunner
       // Parâmetros são validados ANTES de tudo (inclusive do dry-run).
       const resolved = resolveCommand(cmd, args.params);
       if (!resolved.ok) {
-        audit?.log({ tool: 'catalog_run', args: { id, params_rejected: true }, ok: false, ms: 0, summary: resolved.error.slice(0, 200) });
+        audit?.log({ tool: 'catalog_run', caller, args: { id, params_rejected: true }, ok: false, ms: 0, summary: resolved.error.slice(0, 200) });
         return { ok: false, text: resolved.error };
       }
       const runnable = { ...cmd, cmd: resolved.cmd };
@@ -118,7 +122,32 @@ export function buildTools({ catalog, policy, memory, skills, audit, agentRunner
         const r = await runPowerShell({ cmd: runnable.cmd, dryRun: true });
         return { ok: true, text: `DRY-RUN (nada executado):\n${r.cmd}` };
       }
-      const gate = policy.checkRun(runnable, args);
+      let gate = policy.checkRun(runnable, args);
+      if (!gate.allowed && gate.needsConfirm) {
+        if (!approvals) {
+          return { ok: false, text: `BLOQUEADO: '${id}' é DESTRUTIVO e este modo não aceita aprovações humanas. Comando: ${runnable.cmd}` };
+        }
+        if (args.approval_id) {
+          const used = approvals.consume(String(args.approval_id), { id, cmd: runnable.cmd });
+          if (!used.ok) {
+            audit?.log({ tool: 'catalog_run', caller, args: { id, approval_id: String(args.approval_id) }, ok: false, ms: 0, summary: used.error.slice(0, 200) });
+            return { ok: false, text: `BLOQUEADO: ${used.error}` };
+          }
+          gate = policy.checkRun(runnable, args, { approved: true });
+        } else {
+          const req = approvals.request({ id, title: cmd.title, cmd: runnable.cmd });
+          audit?.log({ tool: 'catalog_run', caller, args: { id, approval_requested: req.approvalId }, ok: false, ms: 0, summary: 'aprovação humana pedida' });
+          return {
+            ok: false,
+            text:
+              `AGUARDANDO APROVAÇÃO HUMANA: '${id}' é DESTRUTIVO (${cmd.title}).\n` +
+              `Comando: ${runnable.cmd}\n` +
+              `Peça ao usuário para rodar no terminal dele: node nexo.mjs approve ${req.approvalId}\n` +
+              `Depois chame catalog_run de novo com {"id": "${id}", "approval_id": "${req.approvalId}"} ` +
+              `(mesmos params). A aprovação vale uma vez e expira em 10 minutos.`,
+          };
+        }
+      }
       if (!gate.allowed) {
         return { ok: false, text: `BLOQUEADO pelo gate de permissão: ${gate.reason}` };
       }
@@ -132,7 +161,7 @@ export function buildTools({ catalog, policy, memory, skills, audit, agentRunner
       if (r.stdout.trim()) parts.push(`stdout:\n${r.stdout.trim()}`);
       if (r.stderr.trim()) parts.push(`stderr:\n${r.stderr.trim()}`);
       const summary = `${id} → exit ${r.exitCode} (${r.ms} ms)`;
-      audit?.log({ tool: 'catalog_run', args: { id, confirm: args.confirm ?? false, params: args.params ? Object.keys(args.params) : undefined }, ok: r.ok, ms: Date.now() - t0, summary });
+      audit?.log({ tool: 'catalog_run', caller, args: { id, approval_id: args.approval_id, params: args.params ? Object.keys(args.params) : undefined }, ok: r.ok, ms: Date.now() - t0, summary });
       if (!r.ok) {
         parts.push('DICA: rode {"dry_run": true} para rever o comando; verifique o stderr acima para corrigir.');
       }
@@ -243,10 +272,27 @@ export function buildTools({ catalog, policy, memory, skills, audit, agentRunner
           timeoutMs: policy.timeout_ms,
           maxOutputChars: policy.max_output_chars,
         });
-        audit?.log({ tool: 'shell_run', args: { command: String(args.command).slice(0, 200) }, ok: r.ok, ms: r.ms, summary: `exit ${r.exitCode}` });
+        audit?.log({ tool: 'shell_run', caller, args: { command: String(args.command).slice(0, 200) }, ok: r.ok, ms: r.ms, summary: `exit ${r.exitCode}` });
         return { ok: r.ok, text: clip(`exit_code: ${r.exitCode}\n${r.stdout}\n${r.stderr}`) };
       },
     });
+  }
+
+  // Auditoria de TODAS as tools (catalog_run e shell_run já registram por conta própria).
+  // O conteúdo de memory_save nunca vai pro log: só tamanho e SHA-256.
+  const selfLogged = new Set(['catalog_run', 'shell_run']);
+  for (const [name, tool] of tools) {
+    if (selfLogged.has(name)) continue;
+    const inner = tool.handler;
+    tool.handler = async (args = {}) => {
+      const t0 = Date.now();
+      const r = await inner(args);
+      const safeArgs = name === 'memory_save'
+        ? { content: { len: String(args?.content ?? '').length, sha256: sha256(String(args?.content ?? '')) }, tags: args?.tags }
+        : args;
+      audit?.log({ tool: name, caller, args: safeArgs, ok: r.ok, ms: Date.now() - t0, summary: String(r.text ?? '').slice(0, 120) });
+      return r;
+    };
   }
 
   return tools;

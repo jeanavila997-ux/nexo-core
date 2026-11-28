@@ -97,7 +97,7 @@ test('mergeCatalog é idempotente e não sobrescreve outra origem', () => {
   assert.throws(() => mergeCatalog(base, [{ id: 'a', title: 'A2', category: 'X', cmd: 'z' }], 'p'), /já existe/);
 });
 
-test('catalog_run: params no dry-run e gate destrutivo continua exigindo confirm', async () => {
+test('catalog_run: params no dry-run e gate destrutivo continua bloqueando', async () => {
   const catalog = new Catalog('/tmp/x.json');
   catalog.commands = pack.commands;
   catalog.byId = new Map(pack.commands.map((c) => [c.id, c]));

@@ -1,7 +1,7 @@
 // src/core/catalog.mjs — Catálogo de comandos: conversão do 127.xlsx, busca e acesso.
 // O catálogo é a base de ferramentas do núcleo headless (452 comandos PowerShell).
 import { readFileSync, writeFileSync, mkdirSync, existsSync } from 'node:fs';
-import { dirname } from 'node:path';
+import { dirname, join } from 'node:path';
 import { readXlsx } from '../util/xlsx.mjs';
 
 // Converte as linhas do 127.xlsx (title | id | badge | cmd | badge2) em registros de catálogo.
@@ -123,7 +123,28 @@ export class Catalog {
     if (!Array.isArray(raw)) throw new Error('Catálogo inválido: esperado array JSON');
     this.commands = raw;
     this.byId = new Map(raw.map((c) => [c.id, c]));
+    // Correções de risco por cima do catálogo (não editamos o commands.json à mão).
+    const overridesFile = join(dirname(this.filePath), 'risk-overrides.json');
+    if (existsSync(overridesFile)) {
+      this.applyRiskOverrides(JSON.parse(readFileSync(overridesFile, 'utf8')));
+    }
     return this;
+  }
+
+  // Marca como destrutivos os ids listados em { alto: [...], medio: [...] }.
+  // Só endurece: nunca desmarca um comando que já é destrutivo.
+  applyRiskOverrides(overrides = {}) {
+    let applied = 0;
+    for (const tier of ['alto', 'medio']) {
+      for (const id of overrides[tier] ?? []) {
+        const c = this.byId.get(id);
+        if (!c) continue;
+        c.destructive = true;
+        if (!c.riskTier || tier === 'alto') c.riskTier = tier;
+        applied++;
+      }
+    }
+    return applied;
   }
 
   get size() {

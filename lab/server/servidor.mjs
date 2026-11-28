@@ -18,6 +18,9 @@ import { listServers, speedtest } from './speedtest.mjs'
 const ROOT = fileURLToPath(new URL('.', import.meta.url))
 const DIST = join(ROOT, '..', 'dist')
 const PORT = Number(process.argv[2] || process.env.PORT || 8080)
+// Só o próprio aparelho por padrão. Para abrir na rede (Wi-Fi), defina NEXO_LAB_HOST=0.0.0.0
+// conscientemente: a API não tem senha e mostra processos e portas abertas.
+const HOST = process.env.NEXO_LAB_HOST || '127.0.0.1'
 
 const MIME = {
   '.html': 'text/html; charset=utf-8',
@@ -54,7 +57,8 @@ const MAX_OUT = 4000
 
 function runReal(name) {
   return new Promise((resolve) => {
-    const entry = WHITELIST[name]
+    // Object.hasOwn: 'constructor', 'toString' etc. não passam (antes derrubavam o servidor)
+    const entry = Object.hasOwn(WHITELIST, name) ? WHITELIST[name] : null
     if (!entry) return resolve(null)
     const [bin, args, desc] = entry
     execFile(bin, args, { timeout: TIMEOUT_MS, maxBuffer: 128 * 1024 }, (err, stdout, stderr) => {
@@ -75,7 +79,6 @@ function json(res, code, obj) {
   const body = JSON.stringify(obj)
   res.writeHead(code, {
     'content-type': 'application/json; charset=utf-8',
-    'access-control-allow-origin': '*',
   })
   res.end(body)
 }
@@ -97,7 +100,7 @@ const server = http.createServer(async (req, res) => {
       } catch {
         return json(res, 400, { ok: false, output: 'JSON inválido' })
       }
-      if (!cmd || !(cmd in WHITELIST)) {
+      if (!cmd || !Object.hasOwn(WHITELIST, cmd)) {
         return json(res, 200, {
           ok: false,
           whitelisted: false,
@@ -127,6 +130,8 @@ const server = http.createServer(async (req, res) => {
       try {
         const body = JSON.parse(raw || '{}')
         serverId = body.server_id ?? body.serverId
+        // id de servidor Ookla é numérico; qualquer outra coisa é ignorada
+        if (serverId !== undefined && !/^[0-9]{1,7}$/.test(String(serverId))) serverId = undefined
         force = Boolean(body.force)
       } catch {
         /* body opcional */
@@ -166,9 +171,9 @@ const server = http.createServer(async (req, res) => {
   }
 })
 
-server.listen(PORT, () => {
+server.listen(PORT, HOST, () => {
   console.log('============================================================')
-  console.log(` NEXO Lab :: servidor Termux ativo em http://localhost:${PORT}`)
+  console.log(` NEXO Lab :: servidor Termux ativo em http://${HOST === '127.0.0.1' ? 'localhost' : HOST}:${PORT}`)
   console.log(` API real: POST /api/exec  (whitelist: ${Object.keys(WHITELIST).join(', ')})`)
   console.log('============================================================')
 })

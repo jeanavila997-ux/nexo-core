@@ -2,14 +2,16 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { Policy, DEFAULT_POLICY } from '../src/core/permissions.mjs';
 
-test('padrão: destrutivo exige confirmação explícita', () => {
+test('padrão: destrutivo exige aprovação humana; confirm:true NÃO basta', () => {
   const p = new Policy();
   const cmd = { id: 'limpar_prefetch', title: 'Limpar Prefetch', destructive: true, cmd: 'x' };
   const g = p.checkRun(cmd, {});
   assert.equal(g.allowed, false);
   assert.equal(g.needsConfirm, true);
   const g2 = p.checkRun(cmd, { confirm: true });
-  assert.equal(g2.allowed, true);
+  assert.equal(g2.allowed, false, 'confirm vindo do chamador não pode autorizar');
+  const g3 = p.checkRun(cmd, {}, { approved: true });
+  assert.equal(g3.allowed, true);
 });
 
 test('confirm com valor não-booleano não autoriza', () => {
