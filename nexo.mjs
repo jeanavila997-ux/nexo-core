@@ -10,6 +10,7 @@ import { Policy } from './src/core/permissions.mjs';
 import { Memory } from './src/core/memory.mjs';
 import { Skills } from './src/core/skills.mjs';
 import { Audit } from './src/core/audit.mjs';
+import { Approvals } from './src/core/approvals.mjs';
 import { buildTools } from './src/core/tools.mjs';
 import { ReActAgent } from './src/core/agent.mjs';
 import { OllamaClient } from './src/llm/ollama.mjs';
@@ -24,6 +25,7 @@ const PATHS = {
   skills: join(ROOT, 'data', 'skills'),
   memory: join(ROOT, 'data', 'memory'),
   audit: join(ROOT, 'data', 'logs', 'audit.jsonl'),
+  approvals: join(ROOT, 'data', 'approvals'),
   xlsxDefault: join(ROOT, '..', '127.xlsx'),
 };
 
@@ -33,18 +35,29 @@ function buildCore(opts = {}) {
   const memory = new Memory(PATHS.memory);
   const skills = new Skills(PATHS.skills);
   const audit = new Audit(PATHS.audit);
+  const approvals = new Approvals(PATHS.approvals);
   const llm = new OllamaClient({ host: opts.host, model: opts.model });
-  // O agente NÃO recebe agent_run (evita recursão infinita).
-  const agentTools = buildTools({ catalog, policy, memory, skills, audit });
+  // O agente NÃO recebe agent_run (evita recursão infinita) e NUNCA roda destrutivos:
+  // a saída dos comandos volta pro modelo (porta de prompt injection) e ele não é humano.
+  const agentPolicy = new Policy({ ...policy, destructive: 'deny', shell_mode: 'catalog_only' });
+  const agentTools = buildTools({ catalog, policy: agentPolicy, memory, skills, audit, caller: 'agent' });
   const systemExtra =
     'CATEGORIAS do catálogo (busque com termos em português, ex.: "memória", "disco", "limpeza"): ' +
     catalog.categories().map((c) => `${c.name}(${c.count})`).join(', ');
   const agent = new ReActAgent({ tools: agentTools, llm, audit, maxSteps: opts.maxSteps ?? 8, systemExtra });
   const serverTools = buildTools({
-    catalog, policy, memory, skills, audit,
+    catalog, policy, memory, skills, audit, approvals,
+    caller: opts.caller ?? 'mcp',
     agentRunner: (objective, o) => agent.run(objective, o),
   });
-  return { policy, catalog, memory, skills, audit, llm, agent, serverTools };
+  return { policy, catalog, memory, skills, audit, approvals, llm, agent, serverTools };
+}
+
+// Aprovação humana: só em terminal interativo (um LLM rodando comandos não tem TTY).
+async function askHuman(question) {
+  const { createInterface } = await import('node:readline/promises');
+  const rl = createInterface({ input: process.stdin, output: process.stdout });
+  try { return (await rl.question(question)).trim(); } finally { rl.close(); }
 }
 
 function mcpResources(core) {
@@ -104,6 +117,9 @@ Uso:
   node nexo.mjs memory search "termos"        Busca na memória
   node nexo.mjs skills list|read <nome>       Skills instaladas
   node nexo.mjs status                        Diagnóstico (Ollama, catálogo, política)
+  node nexo.mjs approvals                     Pedidos de aprovação pendentes (destrutivos)
+  node nexo.mjs approve <id>                  Aprova UM pedido (só em terminal interativo)
+  node nexo.mjs reject <id>                   Recusa um pedido
   npm test                                    Testes (node --test test/)
 
 Env:
@@ -133,22 +149,61 @@ async function main() {
 
   switch (cmd) {
     case 'serve-stdio': {
-      const core = buildCore({ model: flags.model });
+      const core = buildCore({ model: flags.model, caller: 'mcp-stdio' });
       const server = createMcpServer({ tools: core.serverTools, resources: mcpResources(core) });
       return serveStdio(server);
     }
     case 'serve-http': {
-      const core = buildCore({ model: flags.model });
+      const core = buildCore({ model: flags.model, caller: 'mcp-http' });
       const server = createMcpServer({ tools: core.serverTools, resources: mcpResources(core) });
       const port = Number(flags.port) || 8787;
       await serveHttp(server, { port });
       console.error(`NEXO MCP HTTP em http://127.0.0.1:${port}/mcp (POST JSON-RPC; GET /health)`);
       return new Promise(() => {});
     }
+    case 'approvals': {
+      const approvals = new Approvals(PATHS.approvals);
+      const list = approvals.pending();
+      if (!list.length) { console.log('Nenhum pedido pendente.'); return; }
+      for (const a of list) {
+        const min = Math.max(0, Math.round((a.expiresAt - Date.now()) / 60000));
+        console.log(`${a.approvalId}  ${a.id} — ${a.title} (expira em ${min} min)\n    ${a.cmd}`);
+      }
+      return;
+    }
+    case 'approve':
+    case 'reject': {
+      const approvalId = rest[0] ?? '';
+      const approvals = new Approvals(PATHS.approvals);
+      const a = approvals.get(approvalId);
+      if (!a || a.status !== 'pending') {
+        console.error(`Pedido '${approvalId}' não está pendente. Veja: node nexo.mjs approvals`);
+        process.exitCode = 1;
+        return;
+      }
+      if (cmd === 'reject') {
+        const r = approvals.reject(approvalId);
+        console.log(r.ok ? `Recusado: ${a.id}` : r.error);
+        if (!r.ok) process.exitCode = 1;
+        return;
+      }
+      if (!process.stdin.isTTY || !process.stdout.isTTY) {
+        console.error('Aprovação só em terminal interativo (humano). Nada foi aprovado.');
+        process.exitCode = 3;
+        return;
+      }
+      console.log(`Comando: ${a.id} — ${a.title}\n  ${a.cmd}`);
+      const answer = await askHuman('Digite SIM para aprovar UMA execução: ');
+      if (answer !== 'SIM') { console.log('Não aprovado.'); process.exitCode = 1; return; }
+      const r = approvals.approve(approvalId);
+      console.log(r.ok ? `Aprovado: ${a.id} (vale uma vez, por 10 minutos).` : r.error);
+      if (!r.ok) process.exitCode = 1;
+      return;
+    }
     case 'agent': {
       const objective = rest.join(' ');
       if (!objective) { console.error('Uso: node nexo.mjs agent "OBJETIVO"'); process.exitCode = 2; return; }
-      const core = buildCore({ model: flags.model });
+      const core = buildCore({ model: flags.model, caller: 'cli' });
       const up = await core.llm.isUp();
       if (!up) {
         console.error(`Ollama não responde em ${core.llm.host}. Rode "ollama serve" e verifique NEXO_OLLAMA_HOST.`);
@@ -199,7 +254,8 @@ async function main() {
         const file = rest[1] ? resolve(rest[1]) : '';
         if (!file || !existsSync(file)) { console.error('Uso: catalog import <pacote.json>'); process.exitCode = 2; return; }
         const pack = JSON.parse(readFileSync(file, 'utf8'));
-        const base = Catalog.load(PATHS.catalog).commands;
+        // Lê o JSON cru: as correções de risco (risk-overrides.json) não são gravadas no catálogo.
+        const base = JSON.parse(readFileSync(PATHS.catalog, 'utf8'));
         const r = mergeCatalog(base, pack.commands ?? pack, pack.source ?? 'pacote');
         saveCatalog(r.commands, PATHS.catalog);
         console.log(`Importado ${file}: ${r.added} novos, ${r.updated} atualizados → ${r.commands.length} comandos no catálogo.`);

@@ -18,11 +18,11 @@ Siga o ciclo em portões. As regras de escopo vêm do `AGENTS.md` (fonte única)
 - Shape de resultado uniforme `{ ok, text }` em toda tool nova/alterada.
 - Mensagens de tool de erro sempre dizem **o que fazer a seguir**.
 - Comentários e strings de usuário em **pt-BR**.
-- `permissions.mjs`: qualquer nova tool com efeito destrutivo deve nascer marcada `destructive` — sem `confirm: true` ela é proibida, inclusive em testes.
+- `permissions.mjs`: qualquer nova tool com efeito destrutivo deve nascer marcada `destructive` e passar pela aprovação humana (`src/core/approvals.mjs`); `confirm: true` não autoriza.
 
 ## Portão 2 — Verificação (obrigatório antes de "pronto")
 Execute e reporte o resultado literal:
-1. `npm test` → exigir **53/53** (ou o total atual) passando.
+1. `npm test` → exigir o total atual passando (77 em 28/11/2026).
 2. Smoke de integração no projeto irmão:
    ```
    cd ../chat-ia && node scripts/nexo-smoke.mjs

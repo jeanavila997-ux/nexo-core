@@ -13,6 +13,7 @@ nexo.mjs               CLI e composição do núcleo
 src/core/tools.mjs     Registro central de ferramentas (fonte única p/ MCP e agente)
 src/core/agent.mjs     Loop ReAct (Thought/Action/Observation) + parser tolerante
 src/core/permissions.mjs  Gate determinístico (destructive: confirm|allow|deny)
+src/core/approvals.mjs Aprovação humana de destrutivos (uso único, 10 min, presa ao comando exato)
 src/core/executor.mjs  Execução PowerShell (pwsh → powershell fallback)
 src/core/catalog.mjs   Catálogo: conversão do 127.xlsx, busca (com fallback OR), categorias
 src/core/memory.mjs    Memória JSONL com busca por termos
@@ -21,8 +22,8 @@ src/core/audit.mjs     Auditoria: máscara '****' + SHA-256 do original
 src/llm/ollama.mjs     Cliente Ollama (/api/chat, /api/tags)
 src/mcp/               server.mjs (JSON-RPC 2.0) · stdio.mjs · http.mjs
 src/util/xlsx.mjs      Leitor .xlsx puro (zip central directory + XML regex)
-data/                  catalog/ · policy.json · skills/ · memory/ · logs/
-test/                  56 testes com node:test
+data/                  catalog/ (+ risk-overrides.json) · policy.json · skills/ · memory/ · logs/ · approvals/
+test/                  77 testes com node:test
 ```
 
 ## Convenções
@@ -46,7 +47,8 @@ Restrito (pergunte antes):
 
 Não permitido:
 - Novas dependências npm sem instrução explícita do humano
-- Comandos destrutivos do catálogo SEM `confirm: true` — inclusive em testes
+- Rodar comandos destrutivos do catálogo sem aprovação humana (`node nexo.mjs approve <id>` em terminal interativo) — `confirm: true` não autoriza mais nada
+- Criar tool, flag ou atalho que aprove pedidos sem o humano no terminal
 - Publicar/commitar sem a suíte de testes verde
 
 ## Limitações conhecidas
@@ -59,7 +61,7 @@ Não permitido:
 
 Antes de marcar qualquer tarefa completa:
 
-- [ ] `npm test` — 56/56 passando (suíte atual; confira o total na execução)
+- [ ] `npm test` — 77/77 passando (suíte atual; confira o total na execução; o CI roda em todo PR)
 - [ ] `node scripts/nexo-smoke.mjs` no chat-ia (integração MCP) — exit 0
 - [ ] Nenhum teste novo marcando destructive sem confirm
 - [ ] Arquivos alterados dentro do escopo permitido acima
