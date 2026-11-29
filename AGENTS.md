@@ -20,10 +20,10 @@ src/core/memory.mjs    Memória JSONL com busca por termos
 src/core/skills.mjs    SKILL.md (progressive disclosure)
 src/core/audit.mjs     Auditoria: máscara '****' + SHA-256 do original
 src/llm/ollama.mjs     Cliente Ollama (/api/chat, /api/tags)
-src/mcp/               server.mjs (JSON-RPC 2.0) · stdio.mjs · http.mjs
+src/mcp/               server.mjs (JSON-RPC 2.0) · stdio.mjs · http.mjs (local) · remote.mjs + remote-tools.mjs (internet, só leitura)
 src/util/xlsx.mjs      Leitor .xlsx puro (zip central directory + XML regex)
 data/                  catalog/ (+ risk-overrides.json) · policy.json · skills/ · memory/ · logs/ · approvals/
-test/                  77 testes com node:test
+test/                  85 testes com node:test
 ```
 
 ## Convenções
@@ -56,12 +56,13 @@ Não permitido:
 - O Ollama desta máquina roda **100% CPU** (~6 tok/s): o teto `NEXO_NUM_PREDICT=220` é essencial para o loop ser viável. Não aumente sem medir.
 - `shell_run` só existe com `shell_mode: "open"` — é deliberado (superfície mínima).
 - O transporte HTTP não implementa SSE/sessions do Streamable HTTP (responde JSON direto, stateless). Suficiente para clientes locais; estenda só se um cliente exigir.
+- `serve-remote` (internet) tem perfil FIXO de leitura em `src/mcp/remote-tools.mjs`: nunca acrescente tool que execute, grave ou chame o agente ali. Guia: `.deploy/conector-claude.md`.
 
 ## Portões de verificação
 
 Antes de marcar qualquer tarefa completa:
 
-- [ ] `npm test` — 77/77 passando (suíte atual; confira o total na execução; o CI roda em todo PR)
+- [ ] `npm test` — 85/85 passando (suíte atual; confira o total na execução; o CI roda em todo PR)
 - [ ] `node scripts/nexo-smoke.mjs` no chat-ia (integração MCP) — exit 0
 - [ ] Nenhum teste novo marcando destructive sem confirm
 - [ ] Arquivos alterados dentro do escopo permitido acima

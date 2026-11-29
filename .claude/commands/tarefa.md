@@ -22,7 +22,7 @@ Siga o ciclo em portões. As regras de escopo vêm do `AGENTS.md` (fonte única)
 
 ## Portão 2 — Verificação (obrigatório antes de "pronto")
 Execute e reporte o resultado literal:
-1. `npm test` → exigir o total atual passando (77 em 28/11/2026).
+1. `npm test` → exigir o total atual passando (85 em 28/11/2026).
 2. Smoke de integração no projeto irmão:
    ```
    cd ../chat-ia && node scripts/nexo-smoke.mjs
