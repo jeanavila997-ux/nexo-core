@@ -17,6 +17,8 @@ import { OllamaClient } from './src/llm/ollama.mjs';
 import { createMcpServer } from './src/mcp/server.mjs';
 import { serveStdio } from './src/mcp/stdio.mjs';
 import { serveHttp } from './src/mcp/http.mjs';
+import { serveRemote } from './src/mcp/remote.mjs';
+import { buildRemoteTools, remoteResources, REMOTE_INSTRUCTIONS } from './src/mcp/remote-tools.mjs';
 
 const ROOT = dirname(fileURLToPath(import.meta.url));
 const PATHS = {
@@ -107,6 +109,7 @@ const USAGE = `NEXO Core — núcleo headless MCP-first de agentes locais
 Uso:
   node nexo.mjs serve-stdio                    Servidor MCP sobre stdio (p/ Claude Code etc.)
   node nexo.mjs serve-http [--port 8787]       Servidor MCP sobre HTTP (127.0.0.1)
+  node nexo.mjs serve-remote [--port 8788]     Servidor MCP remoto SOMENTE LEITURA (atrás do Traefik)
   node nexo.mjs agent "OBJETIVO" [--max-steps N] [--model M]   Loop ReAct via Ollama
   node nexo.mjs catalog convert [--xlsx arq]  Converte 127.xlsx em data/catalog/commands.json
   node nexo.mjs catalog import <pacote.json>  Mescla um pacote (idempotente) no catálogo
@@ -199,6 +202,27 @@ async function main() {
       console.log(r.ok ? `Aprovado: ${a.id} (vale uma vez, por 10 minutos).` : r.error);
       if (!r.ok) process.exitCode = 1;
       return;
+    }
+    case 'serve-remote': {
+      // Não usa buildCore: nada de agente, Ollama, aprovações ou política aqui.
+      const catalog = Catalog.load(PATHS.catalog);
+      const memory = new Memory(PATHS.memory);
+      const skills = new Skills(PATHS.skills);
+      const audit = new Audit(PATHS.audit);
+      const tools = buildRemoteTools({ catalog, memory, skills, audit });
+      const server = createMcpServer({ tools, resources: remoteResources({ catalog, skills }), instructions: REMOTE_INSTRUCTIONS });
+      const list = (v) => String(v ?? '').split(',').map((x) => x.trim()).filter(Boolean);
+      const port = Number(flags.port) || Number(process.env.NEXO_REMOTE_PORT) || 8788;
+      await serveRemote(server, {
+        port,
+        token: process.env.NEXO_MCP_TOKEN || '',
+        allowedHosts: list(process.env.NEXO_REMOTE_HOSTS),
+        allowedOrigins: list(process.env.NEXO_REMOTE_ORIGINS),
+        rateLimit: { windowMs: 60_000, max: Number(process.env.NEXO_REMOTE_RPM) || 60 },
+        audit,
+      });
+      console.error(`NEXO MCP remoto (somente leitura) em 127.0.0.1:${port}/mcp — ${tools.size} tools`);
+      return new Promise(() => {});
     }
     case 'agent': {
       const objective = rest.join(' ');

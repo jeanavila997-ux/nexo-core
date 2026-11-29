@@ -12,7 +12,12 @@ function err(id, code, message) {
   return { jsonrpc: '2.0', id, error: { code, message } };
 }
 
-export function createMcpServer({ name = 'nexo-core', version = '0.1.0', tools, resources = [] }) {
+const DEFAULT_INSTRUCTIONS =
+  'NEXO: núcleo headless de manutenção do Windows. ' +
+  'Comece por catalog_search; comandos destrutivos pedem aprovação humana (approval_id); ' +
+  'use dry_run:true para pré-visualizar. agent_run para objetivos de múltiplos passos.';
+
+export function createMcpServer({ name = 'nexo-core', version = '0.1.0', tools, resources = [], instructions = DEFAULT_INSTRUCTIONS }) {
   return {
     async handle(msg) {
       if (!msg || typeof msg !== 'object') return null;
@@ -33,10 +38,7 @@ export function createMcpServer({ name = 'nexo-core', version = '0.1.0', tools, 
                 resources: { listChanged: false, subscribe: false },
               },
               serverInfo: { name, version },
-              instructions:
-                'NEXO: núcleo headless de manutenção do Windows. ' +
-                'Comece por catalog_search; comandos destrutivos exigem confirm:true; ' +
-                'use dry_run:true para pré-visualizar. agent_run para objetivos de múltiplos passos.',
+              instructions,
             });
           }
           case 'ping':
@@ -65,12 +67,11 @@ export function createMcpServer({ name = 'nexo-core', version = '0.1.0', tools, 
                 });
               }
             }
-            const t0 = Date.now();
             const r = await tool.handler(args);
+            // Só campos do protocolo no resultado (o tempo fica na auditoria).
             return ok(id, {
               content: [{ type: 'text', text: r.text }],
               isError: !r.ok,
-              ms: Date.now() - t0,
             });
           }
           case 'resources/list':
