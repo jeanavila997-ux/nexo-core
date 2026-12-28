@@ -1832,10 +1832,10 @@
     "source": "127.xlsx"
   },
   {
-    "id": "pull_kimi_k2_7_code_cloud",
-    "title": "Pull kimi-k2.7-code:cloud",
+    "id": "pull_glm_5_4_cloud",
+    "title": "Pull glm-5.4:cloud",
     "category": "MODELOS",
-    "cmd": "ollama pull kimi-k2.7-code:cloud",
+    "cmd": "ollama pull glm-5.4:cloud",
     "destructive": false,
     "source": "127.xlsx"
   },
